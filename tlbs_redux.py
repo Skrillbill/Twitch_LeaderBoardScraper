@@ -36,7 +36,20 @@ def main():
     channel_name = streamer_conf['streamer']
     c_id = get_channel_id(channel_name)
     lb_data = get_leaderboards(c_id)
-    print(lb_data)
+
+    groups = {  # placeholder dict , 'group' -> int
+        'bits': 0,
+        'subGift': 1,
+        'clip': 2
+    }
+
+    bits = subs = clips = {}
+
+    bits = lb_data['bits']  # test streamer has no bits
+    subs = lb_data['subGift']  # test streamer has no gifted subs
+    clips = lb_data['clip']
+    for r in clips:
+        print(f"Rank: {r['rank']} is {r['clip']['curator']['displayName']} with '{r['clip']['title']}'.")
 
 
 def get_channel_id(login: str) -> str | None:
