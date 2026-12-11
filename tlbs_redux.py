@@ -3,6 +3,9 @@ from pathlib import Path
 import logging
 import configparser
 import os
+from datetime import datetime
+import tkinter as tk
+from tkinter import messagebox
 
 
 GQL_URL = "https://gql.twitch.tv/gql"
@@ -20,8 +23,10 @@ def check_and_load_ini() -> str | None:
         logging.info(f"{CONFIG_FILE} not detected(first run?); creating template config")
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as file:
-                file.wrtie(f"[CHANNEL]\nstreamer = {DEFAULT_CHANNEL}\n")
-            logging.info(f"Created {CONFIG_FILE} at {os.getcwd()}. Edit channel name and re-run.") # should this be a popup so the user KNOWS to edit?
+                file.write(f"[CHANNEL]\nstreamer = {DEFAULT_CHANNEL}\n")
+            logging.info(f"Created {CONFIG_FILE} at {os.getcwd()}. Edit channel name and re-run.")
+            # show pop-up on first run so this step does not get overlooked.
+            popup_window(f"Created {CONFIG_FILE} at {os.getcwd()}. Edit channel name and re-run.")
         except OSError as err:
             logging.critical(f"Failed to create {CONFIG_FILE}: {err}")
         return None
@@ -29,6 +34,7 @@ def check_and_load_ini() -> str | None:
         config = configparser.ConfigParser()
         config.read(CONFIG_FILE, encoding="utf-8")
         channel_name = config["CHANNEL"]["streamer"].strip()
+
     except (configparser.Error, KeyError) as err:
         logging.critical(f"Malformed {CONFIG_FILE} (expected [CHANNEL] section and 'streamer' key): {err}")
 
@@ -97,9 +103,13 @@ def main():
         logging.error(f"Unexpected Twitch response structure (missing key {err}): {lb_data}")
 
 
-    print(bits_rows)
-    print(subs_rows)
-    print(clips_rows)
+    # send data to parser for output file
+    try:
+        output_file = parse_output_rows(bits_rows, subs_rows, clips_rows)
+        logging.info(f"Output saved to: {output_file}")
+
+    except Exception as err:
+        logging.critical(f"Error saving output file: {err}")
 
 
 def get_channel_id(login: str) -> str | None:
@@ -155,8 +165,44 @@ def get_leaderboards(channel_id: str):
         print(f"Error: {e}")
 
 
-def parse_output_rows() -> None:
-    """Parse output rows into text file"""
+def parse_output_rows(bits_rows: list[dict], subs_rows: list[dict], clips_rows: list[dict],) -> str:
+    """Write parsed leaderboard rows to a timestamped text file and return the filename."""
+
+    timestamp = datetime.now().strftime("%Y-%m-%d")
+    filename = f"{timestamp}_leaderboards.txt"
+
+    sections = [  # Section titles for datasets
+        ("Bits", bits_rows),
+        ("Subs", subs_rows),
+        ("Clips", clips_rows),
+    ]
+
+    lines: list[str] = []
+
+    for title, rows in sections:
+        lines.append(f"=== {title} ===")
+        if not rows:
+            lines.append("No entries found.")
+        else:
+            for row in rows:
+                base = f"#{row['Rank']} - {row['displayName']}: {row['Score']}"
+                if "title" in row:
+                    base += f" ({row['title']})"
+                lines.append(base)
+        lines.append("")  # Blank line between sections
+
+    with open(filename, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines).rstrip() + "\n")
+
+    return filename
+
+
+def popup_window(message):
+    """Simple method to display a pop-up window to grab the users attention if needed"""
+    root = tk.Tk()
+    root.withdraw()  # so we don't display the full GUI; we only need message box
+    messagebox.showinfo("Twitch Scraper Notification", message)
+    root.destroy()
 
 
 if __name__ == "__main__":

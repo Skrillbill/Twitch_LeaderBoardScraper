@@ -96,3 +96,5 @@ Release Packages/TwitchBitScraper_v2.0.1/
 
 
 main.py
+
+*.txt
