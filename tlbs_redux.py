@@ -17,6 +17,7 @@ HEADERS = {"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko"}
 DEFAULT_CHANNEL = "your_channel_here"
 CONFIG_FILE = "channel.ini"
 
+
 def check_and_load_ini() -> str | None:
     """Loads streamer info from channel.ini, or creates it if it doesn't exist"""
     if not os.path.exists(CONFIG_FILE):
