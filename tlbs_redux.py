@@ -11,45 +11,95 @@ CACHE_FILE = Path("gql_hashes.json")
 CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko"
 HEADERS = {"Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko"}
 
+DEFAULT_CHANNEL = "your_channel_here"
+CONFIG_FILE = "channel.ini"
+
+def check_and_load_ini() -> str | None:
+    """Loads streamer info from channel.ini, or creates it if it doesn't exist"""
+    if not os.path.exists(CONFIG_FILE):
+        logging.info(f"{CONFIG_FILE} not detected(first run?); creating template config")
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as file:
+                file.wrtie(f"[CHANNEL]\nstreamer = {DEFAULT_CHANNEL}\n")
+            logging.info(f"Created {CONFIG_FILE} at {os.getcwd()}. Edit channel name and re-run.") # should this be a popup so the user KNOWS to edit?
+        except OSError as err:
+            logging.critical(f"Failed to create {CONFIG_FILE}: {err}")
+        return None
+    try:
+        config = configparser.ConfigParser()
+        config.read(CONFIG_FILE, encoding="utf-8")
+        channel_name = config["CHANNEL"]["streamer"].strip()
+    except (configparser.Error, KeyError) as err:
+        logging.critical(f"Malformed {CONFIG_FILE} (expected [CHANNEL] section and 'streamer' key): {err}")
+
+    if not channel_name or channel_name == DEFAULT_CHANNEL:
+        logging.error(f"Please set a valid Twitch username in {CONFIG_FILE} before running.")
+        return None
+
+    return channel_name
+
 
 def main():
+    # setup logging
     logging.basicConfig(filename='error.log', encoding='utf-8', filemode='a', level=logging.INFO, format='%(asctime)s: %(levelname)s -> %(message)s')
+
+    # get channel info from config and make sure we have a valid channel to work with before continuing
+    channel_name = check_and_load_ini()
+    if not channel_name:
+        return
+
+    # Query twitch GraphQL api
     try:
-        if os.path.isfile('channel.ini'):
-            config = configparser.ConfigParser()
-            config.read('channel.ini')
-            streamer_conf = config['CHANNEL']
+        c_id = get_channel_id(channel_name)
+        if not c_id:
+            logging.error(f"Twitch channel '{channel_name}' not found.")
+            return
 
-        else:  # file not detected, attempting to create one
-            logging.info("channel config not detected.. attempting to create new config")
-            with open("channel.ini", "w", encoding="utf-8") as file:
-                file.write("[CHANNEL] \nstreamer = your_name_here")
-                logging.info(f"Created {file.name} at {os.getcwd()}")
-                return
-    except NameError as err:
-        logging.critical(f'Variable Error: {err}')
+        lb_data = get_leaderboards(c_id)
+    except requests.Timeout:
+        logging.error(f"Timed out connecting to Twitch while fetching data for '{channel_name}'.")
         return
-    except Exception as err:
-        logging.critical(f'Something went wrong: {err}')
+    except requests.RequestException as err:
+        logging.error(f"Network error communicating with Twitch: {err}")
         return
+    except RuntimeError as err:
+        logging.error(f"Twitch GraphQL error for '{channel_name}': {err}")
+        return
+    try:  # format the raw data and spit into file
+        bits_rows = [
+            {
+                "Rank": row["rank"],
+                "Score": row["score"],
+                "displayName": (row.get("user") or {}).get("displayName", "[Deleted]"),
+            }
+            for row in lb_data.get("bits", [])
+        ]
 
-    channel_name = streamer_conf['streamer']
-    c_id = get_channel_id(channel_name)
-    lb_data = get_leaderboards(c_id)
+        subs_rows = [
+            {
+                "Rank": row["rank"],
+                "Score": row["score"],
+                "displayName": (row.get("user") or {}).get("displayName", "[Deleted]"),
+            }
+            for row in lb_data.get("subGift", [])
+        ]
 
-    groups = {  # placeholder dict , 'group' -> int
-        'bits': 0,
-        'subGift': 1,
-        'clip': 2
-    }
+        clips_rows = [
+            {
+                "Rank": row["rank"],
+                "Score": row["score"],
+                "displayName": ((row.get("clip") or {}).get("curator") or {}).get("displayName", "[Deleted]"),
+                "title": (row.get("clip") or {}).get("title", ""),
+            }
+            for row in lb_data.get("clip", [])
+        ]
+    except KeyError as err:
+        logging.error(f"Unexpected Twitch response structure (missing key {err}): {lb_data}")
 
-    bits = subs = clips = {}
 
-    bits = lb_data['bits']  # test streamer has no bits
-    subs = lb_data['subGift']  # test streamer has no gifted subs
-    clips = lb_data['clip']
-    for r in clips:
-        print(f"Rank: {r['rank']} is {r['clip']['curator']['displayName']} with '{r['clip']['title']}'.")
+    print(bits_rows)
+    print(subs_rows)
+    print(clips_rows)
 
 
 def get_channel_id(login: str) -> str | None:
@@ -103,6 +153,10 @@ def get_leaderboards(channel_id: str):
         }
     except Exception as e:
         print(f"Error: {e}")
+
+
+def parse_output_rows() -> None:
+    """Parse output rows into text file"""
 
 
 if __name__ == "__main__":

@@ -83,3 +83,11 @@ channel.ini
 gql_hashes.json
 
 *.exe
+
+*.zip
+
+*.ini
+
+Release Packages/TwitchLeaderBoardScraper_v2.0.3/
+
+Release Packages/TwitchBitScraper_v2.0.1/
