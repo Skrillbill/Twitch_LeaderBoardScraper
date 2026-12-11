@@ -4,6 +4,7 @@ Version 2.0.2
 SkrillBill
 https://github.com/SkrillBill
 '''
+import sys
 from typing import NoReturn
 import configparser
 import shutil
@@ -17,6 +18,9 @@ import json
 from selenium import webdriver
 from selenium.common.exceptions import NoSuchElementException , WebDriverException
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.common.by import By
 from datetime import datetime
 
 import traceback
@@ -101,83 +105,159 @@ def scraper():
     status_state = "Fail"
     watchdog_popup = config.getboolean('SCRAPER_SETTINGS', 'show_popup')
 
-    # create our headless chrome instance and load the chat page
     stream_url = config['TWITCH_SETTINGS']['Streamer']
     chrome_options = webdriver.ChromeOptions()
-    # chrome_options.add_argument("--headless=new")
+    chrome_options.add_argument('--window-size=1920,1080')
+    chrome_options.add_argument('--start-maximized')
+
     init_delay = int(config['SCRAPER_SETTINGS']['delay_init'])
     screenshot_delay = int(config['SCRAPER_SETTINGS']['delay_screenshots'])
+
     try:
         chrome_service = Service('chromedriver-win64\chromedriver.exe')
         driver = webdriver.Chrome(service=chrome_service, options=chrome_options)
         driver.get(stream_url)
 
-        # wait for initial page load
-        time.sleep(init_delay)
+        wait = WebDriverWait(driver, init_delay)
+        logging.info(f"Page loaded. Waiting {init_delay}s for initial load...")
 
-        # set some defaults
-        now = datetime.now()
-        timestamp = now.strftime("%Y-%m-%d_")
-        gifters = timestamp + "top_gifter.png"
-        bittys = timestamp + "top_bittys.png"
-        topclipimg = timestamp + "top_clips.png"
-
-        # here we find the rotate leaderboard butotn and click it, expand it, screenshot it, rotate it again, and screenshot again.
-
-        # expand_sublb_button = driver.find_element("xpath", str(config['SCRAPER_SETTINGS']['expand_leaderboard_button_xpath']))
-        # expand_sublb_button.click()
-        # time.sleep(screenshot_delay)
-
-        # twitch likes to mess around and throw random pop ups in the chat window.
-        # here we attempt to detect those and click an alternate expand button
+        # Dismiss generic popups
         try:
-            popup_overlay = driver.find_element('xpath', str(config['SCRAPER_SETTINGS']['twitch_message_popup_xpath']))
-            if popup_overlay:
-                logging.info("Popup detected, clicking alternate expand target.")
-                alt_expand_target = driver.find_element('xpath', str(config['SCRAPER_SETTINGS']['alt_expand_leaderboard_button_xpath']))
-                alt_expand_target.click()
-        except NoSuchElementException:
-            logging.info("No Popup overlay detected, clicking normal expand target.")
-            expand_button = driver.find_element("xpath", str(config['SCRAPER_SETTINGS']['expand_leaderboard_button_xpath']))
-            expand_button.click()
-        time.sleep(screenshot_delay)
+            popup_xpath = config['SCRAPER_SETTINGS']['twitch_message_popup_xpath']
+            popups = driver.find_elements(By.XPATH, popup_xpath)
+            if popups:
+                driver.execute_script("arguments[0].click();", popups[0])
+        except:
+            pass
+
+        # Dismiss pinned messages , must 'expand' first to see hide button
+        try:
+            expand_pinned = config['SCRAPER_SETTINGS']['expand_pinned_message_xpath']
+            driver.execute_script("arguments[0].click();", expand_pinned)
+            print('pinned message maybe? ')
+            time.sleep(0.5)
+            hide_pinned = config['SCRAPER_SETTINGS']['hide_pinned_message_xpath']
+            driver.execute_script("arguments[0].click();", hide_pinned)
+            logging.info('Hid pinned message')
+        except:
+            pass
 
         title_map = {
-            config['SCRAPER_SETTINGS']['title_cheers'].lower(): (bittys, True),
-            config['SCRAPER_SETTINGS']['title_gifters'].lower(): (gifters, True),
-            config['SCRAPER_SETTINGS']['title_clips'].lower(): (topclipimg, config.getboolean('SCRAPER_SETTINGS', 'enable_topclips')),
+            config['SCRAPER_SETTINGS']['title_cheers'].lower(): ("top_bittys.png", True),
+            config['SCRAPER_SETTINGS']['title_gifters'].lower(): ("top_gifter.png", True),
+            config['SCRAPER_SETTINGS']['title_clips'].lower(): ("top_clips.png", config.getboolean('SCRAPER_SETTINGS', 'enable_topclips')),
         }
         captured_titles = set()
-        for _ in range(3):
-            time.sleep(screenshot_delay)
+        timestamp = datetime.now().strftime("%Y-%m-%d_")
 
-            current_title_elem = driver.find_element('xpath', str(config['SCRAPER_SETTINGS']['leaderboard_title_xpath']))
-            current_title = current_title_elem.text.strip()
+        # 3. ROTATION LOOP
+        # We use a 4-pass loop to ensure we check every tab at least once.
+        for i in range(3):
+            time.sleep(3)
+            title_text = ""
+            target_btn = None
 
-            screenshot_if_desired(driver, current_title, title_map, captured_titles)
+            # Dismiss pinned messages , must 'expand' first to see hide button
+            try:
+                expand_pinned = driver.find_elements(By.XPATH, config['SCRAPER_SETTINGS']['expand_pinned_message_xpath'])
+                if expand_pinned:
+                    driver.execute_script("arguments[0].click();", expand_pinned[0])
+                hide_pinned = driver.find_elements(By.XPATH, config['SCRAPER_SETTINGS']['hide_pinned_message_xpath'])
+                if hide_pinned:
+                    driver.execute_script("arguments[0].click();", hide_pinned[0])
+                logging.info('Hid pinned message')
+            except Exception as e:
+                logging.info(f'expand failed: {e}')
+                pass
 
-            rotate_button = driver.find_element("xpath", str(config['SCRAPER_SETTINGS']['rotate_leaderboard_button_xpath']))
-            rotate_button.click()
+
+            # --- IDENTIFICATION ---
+            # Try to identify by the Expand Button's Metadata first
+            expand_btns = driver.find_elements(By.XPATH, "//button[contains(@aria-label, 'Expand')]")
+            if expand_btns == []:
+                expand_btns = driver.find_elements(By.XPATH, "//button[contains(@aria-label, 'Collapse')]")
+                print(f'{expand_btns=}')
+            for btn in expand_btns:
+                label = btn.get_attribute("aria-label")
+                if label:
+                    if "Cheerers" in label:
+                        title_text = config['SCRAPER_SETTINGS']['title_cheers']
+                        target_btn = btn
+                        break
+                    elif "Gifters" in label:
+                        title_text = config['SCRAPER_SETTINGS']['title_gifters']
+                        target_btn = btn
+                        break
+                    elif "Clips" in label:
+                        title_text = config['SCRAPER_SETTINGS']['title_clips']
+                        target_btn = btn
+                        break
+
+
+
+            # Fallback: Identify by Empty State Text (e.g., "1 sub to take 1st!")
+            if not title_text:
+                empty_els = driver.find_elements(By.XPATH, config['SCRAPER_SETTINGS']['empty_leaderboard_sub_xpath'])
+                for el in empty_els:
+                    raw_text = el.text.lower()
+                    if "sub" in raw_text or "gift" in raw_text:
+                        title_text = config['SCRAPER_SETTINGS']['title_gifters']
+                        break
+                    elif "bit" in raw_text or "cheer" in raw_text:
+                        title_text = config['SCRAPER_SETTINGS']['title_cheers']
+                        break
+
+            # Fallback: Identify by existing Header Title
+            if not title_text:
+                title_els = driver.find_elements(By.XPATH, config['SCRAPER_SETTINGS']['leaderboard_title_xpath'])
+                if title_els and title_els[0].text.strip():
+                    title_text = title_els[0].text.strip()
+
+            # --- CAPTURE PHASE ---
+            if title_text:
+                logging.info(f"Tab {i + 1} identified as: {title_text}")
+                title_key = title_text.lower()
+
+                # Expand the tab (using JS to bypass visibility/interception issues)
+                if target_btn:
+                    try:
+                        driver.execute_script("arguments[0].click();", target_btn)
+                        time.sleep(1.5)
+                    except Exception:
+                        logging.warning("Expand click attempted but failed.")
+
+                # Take Screenshot if enabled and not already captured
+                if title_key in title_map and title_key not in captured_titles:
+                    fname_base, enabled = title_map[title_key]
+                    if enabled:
+                        filename = timestamp + fname_base
+                        save_path = os.path.join(config['SCRAPER_SETTINGS']['output_dir'], filename)
+                        driver.get_screenshot_as_file(save_path)
+                        logging.info(f"Screenshot saved: {filename}")
+                    captured_titles.add(title_key)
+            else:
+                logging.warning(f"Tab {i + 1} could not be identified (likely no data or unknown tab).")
+
+            # --- ROTATION PHASE ---
+            # This is now outside the "if title_text" block so the loop always advances.
+            try:
+                rotate_xpath = config['SCRAPER_SETTINGS']['rotate_leaderboard_button_xpath']
+                rotate_btn = driver.find_element(By.XPATH, rotate_xpath)
+                driver.execute_script("arguments[0].click();", rotate_btn)
+                logging.info(f"Rotated away from Tab {i + 1}")
+            except Exception:
+                logging.info("Rotation failed. Breaking loop as we may have lost the UI element.")
+                break
 
         status_state = 'Success'
         driver.quit()
-        del driver
-
-    except NoSuchElementException as e:
-        logging.critical('Button does not exist. (most common cause is no subs or bits at start of month) : ')
-        logging.critical('%s',e)
-
-    except WebDriverException as e:
-        logging.critical('WebDriver error: ')
-        logging.critical('%s', e)
 
     except Exception as err:
-        logging.critical('Something went wrong.. try again or open a ticket at https://github.com/Skrillbill/Twitch_LeaderBoardScraper')
-        logging.critical('%s',err)
-
+        logging.critical(f"Fatal Scraper Error: {err}")
+        traceback.print_exc()
     finally:
         logging.info('Script Execution finished. Status: %s', status_state)
-        if watchdog_popup == True:
+        if watchdog_popup:
             popup_window(f'Execution was a {status_state}.')
 
 

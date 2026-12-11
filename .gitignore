@@ -59,3 +59,38 @@
 /.venv/doc/pycurl/examples/quickstart/write_file.py
 /.venv/doc/pycurl/examples/xmlrpc_curl.py
 /build/TwitchLeaderboardScraper/xref-TwitchLeaderboardScraper.html
+
+build/TwitchLeaderboardScraper/localpycs/
+
+*.toc
+
+chromedriver-win64 (7).zip
+
+chromedriver-win64 (6).zip
+
+chromedriver-win64 (2).zip
+
+chromedriver-win64 (3).zip
+
+chromedriver-win64 (4).zip
+
+chromedriver-win64 (5).zip
+
+chromedriver-win64/THIRD_PARTY_NOTICES.chromedriver
+
+channel.ini
+
+gql_hashes.json
+
+*.exe
+
+*.zip
+
+*.ini
+
+Release Packages/TwitchLeaderBoardScraper_v2.0.3/
+
+Release Packages/TwitchBitScraper_v2.0.1/
+
+.idea
+
